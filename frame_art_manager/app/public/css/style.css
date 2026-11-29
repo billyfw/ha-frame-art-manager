@@ -10765,3 +10765,14 @@ body.dropdown-open .image-card:hover {
     font-size: 11px;
   }
 }
+.override-modal .override-date-field {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.override-modal .hidden { display: none; }
+.override-modal input[type="datetime-local"] { width: 100%; box-sizing: border-box; min-width: 0; }
+#override-error { color: #9b321d; margin: 8px 0; overflow-wrap: anywhere; }
+.tv-assignments-table .scheduled-override-row td { width: auto; white-space: normal; text-align: left; }
+.scheduled-override { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.scheduled-override span { overflow-wrap: anywhere; }

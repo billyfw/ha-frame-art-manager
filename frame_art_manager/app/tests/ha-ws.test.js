@@ -135,7 +135,55 @@ async function run() {
   assert.ok(err.message.startsWith('Cannot reach Home Assistant'), err.message);
   console.log('  ok  nothing listening: unreachable');
 
+  await testOverrideRoutes();
   console.log('\nAll Home Assistant WebSocket tests passed\n');
+}
+
+async function testOverrideRoutes() {
+  const express = require('express');
+  let conflict = false;
+  const booking = { id: 'booking-a', name: 'trip', starts_at: '2027-01-10T15:00:00Z', ends_at: '2027-01-10T17:00:00Z' };
+  const ha = await fakeHA(() => conflict
+    ? { success: false, error: { code: 'service_validation_error', message: "Already has 'trip' until 11 AM." } }
+    : { success: true, result: { response: booking } });
+  process.env.HOUSES_JSON = JSON.stringify([{ id: 'test', ha_url: ha.house.baseUrl, token_env: 'TEST_HA_TOKEN' }]);
+  process.env.TEST_HA_TOKEN = TOKEN;
+  const app = express();
+  app.use(express.json());
+  app.use('/api/ha', require('../routes/ha'));
+  const server = await new Promise(resolve => {
+    const http = app.listen(0, '127.0.0.1', () => resolve(http));
+  });
+  const base = { device_id: 'display', name: 'trip', duration_minutes: 120 };
+  const future = { ...base, starts_at: '2027-01-10T09:00' };
+  const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/ha/tagsets/${path}?house=test`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+  });
+  try {
+    const saved = await post('override', future);
+    assert.deepStrictEqual((await saved.json()).booking, booking);
+    assert.strictEqual(ha.received.at(-1).service, 'schedule_tagset_override');
+    assert.strictEqual(ha.received.at(-1).return_response, true);
+    const before = ha.received.length;
+    assert.strictEqual((await post('override', { ...base, starts_at: '' })).status, 400);
+    assert.strictEqual(ha.received.length, before);
+    conflict = true;
+    const busy = await post('override', future);
+    assert.strictEqual(busy.status, 409);
+    assert.match((await busy.json()).error, /Already has 'trip'/);
+    conflict = false;
+    const immediate = await post('override', base);
+    assert.strictEqual((await immediate.json()).message, "Override 'trip' applied for 120 minutes");
+    assert.strictEqual(ha.received.at(-1).service, 'override_tagset');
+    await post('cancel-scheduled-override', { device_id: 'display', schedule_id: booking.id });
+    assert.strictEqual(ha.received.at(-1).service, 'cancel_scheduled_override');
+    assert.strictEqual(ha.received.at(-1).service_data.schedule_id, booking.id);
+    console.log('  ok  manager books the future, returns the ID, reports conflicts and cancels the right booking');
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await ha.close();
+  }
 }
 
 run().catch((e) => {

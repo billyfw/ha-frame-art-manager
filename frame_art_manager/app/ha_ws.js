@@ -53,7 +53,7 @@ function websocketUrl(house) {
  * service has returned. Rejects with an HAServiceError: the service's own message and code when
  * the service failed, or `unreachable`, `auth_invalid`, `closed`, `timeout` for the transport.
  */
-function callService(house, domain, service, serviceData, { timeout = 30000 } = {}) {
+function callService(house, domain, service, serviceData, { timeout = 30000, returnResponse = false } = {}) {
   return new Promise((resolve, reject) => {
     const agent = houses.getProxyAgent() || undefined;
     const ws = new WebSocket(websocketUrl(house), { agent, handshakeTimeout: timeout });
@@ -101,7 +101,8 @@ function callService(house, domain, service, serviceData, { timeout = 30000 } = 
           send({ type: 'auth', access_token: house.token });
           break;
         case 'auth_ok':
-          send({ id: 1, type: 'call_service', domain, service, service_data: serviceData || {} });
+          send({ id: 1, type: 'call_service', domain, service, service_data: serviceData || {},
+            ...(returnResponse && { return_response: true }) });
           break;
         case 'auth_invalid':
           finish(reject, new HAServiceError(

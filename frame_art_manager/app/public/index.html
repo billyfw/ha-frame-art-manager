@@ -1237,8 +1237,7 @@
     <div class="modal-content override-modal">
       <button class="close close-simple" id="override-modal-close">✕</button>
       <div class="modal-details">
-        <h3>Apply Override for <span id="override-tv-name"></span></h3>
-        <p class="form-hint">Temporarily switch to a different tagset. Will auto-revert after the specified duration.</p>
+        <h3>Override for <span id="override-tv-name"></span></h3>
         
         <form id="override-form">
           <div class="form-group">
@@ -1248,8 +1247,19 @@
             </select>
           </div>
           
+          <div class="form-group hidden" id="override-start-options">
+            <label for="override-start-mode">Starts</label>
+            <select id="override-start-mode">
+              <option value="now">Now</option>
+              <option value="later">On a date</option>
+            </select>
+            <label class="override-date-field hidden" id="override-start-field">
+              <span>Start <span class="override-zone"></span></span>
+              <input type="datetime-local" id="override-start" />
+            </label>
+          </div>
           <div class="form-group">
-            <label for="override-duration-select">Duration:</label>
+            <label for="override-duration-select">Duration</label>
             <select id="override-duration-select" required>
               <option value="30">30 minutes</option>
               <option value="60">1 hour</option>
@@ -1264,10 +1274,15 @@
               <option value="10080">1 week</option>
               <option value="custom">Custom...</option>
             </select>
-            <input type="number" id="override-custom-duration" class="hidden" min="1" max="10080" placeholder="Minutes" />
+            <input type="number" id="override-custom-duration" class="hidden" min="1" step="1" aria-label="Custom duration in minutes" placeholder="Minutes" />
+            <label class="override-date-field hidden" id="override-end-field">
+              <span>End <span class="override-zone"></span></span>
+              <input type="datetime-local" id="override-end" />
+            </label>
           </div>
           
           <input type="hidden" id="override-device-id" />
+          <p id="override-error" role="alert" hidden></p>
           
           <div class="tagset-modal-actions">
             <button type="button" id="cancel-override-btn" class="btn-secondary">Cancel</button>

@@ -222,6 +222,9 @@ const TVS_TEMPLATE = `
           {% set ns.selected_tagset = none %}
           {% set ns.override_tagset = none %}
           {% set ns.override_expiry_time = none %}
+          {% set ns.scheduled_overrides = none %}
+          {% set ns.active_override_id = none %}
+          {% set ns.override_time_zone = none %}
           {% set ns.active_tagset = none %}
           {% set ns.screen_on = none %}
           {% set ns.next_shuffle_time = none %}
@@ -255,6 +258,9 @@ const TVS_TEMPLATE = `
               {% if override %}{% set ns.override_tagset = override %}{% endif %}
               {% set expiry = state_attr(entity, 'override_expiry_time') %}
               {% if expiry %}{% set ns.override_expiry_time = expiry %}{% endif %}
+              {% set ns.scheduled_overrides = state_attr(entity, 'scheduled_overrides') %}
+              {% set ns.active_override_id = state_attr(entity, 'active_override_id') %}
+              {% set ns.override_time_zone = state_attr(entity, 'override_time_zone') %}
               {% set active = state_attr(entity, 'active_tagset') %}
               {% if active %}{% set ns.active_tagset = active %}{% endif %}
               {# Get effective tags for this TV #}
@@ -277,6 +283,9 @@ const TVS_TEMPLATE = `
             'selected_tagset': ns.selected_tagset,
             'override_tagset': ns.override_tagset,
             'override_expiry_time': ns.override_expiry_time,
+            'scheduled_overrides': ns.scheduled_overrides,
+            'active_override_id': ns.active_override_id,
+            'override_time_zone': ns.override_time_zone,
             'active_tagset': ns.active_tagset,
             'screen_on': ns.screen_on,
             'next_shuffle_time': ns.next_shuffle_time
@@ -839,36 +848,64 @@ router.post('/tagsets/select', requireHA, async (req, res) => {
   }
 });
 
-// POST /api/ha/tagsets/override - Apply a temporary tagset override
-router.post('/tagsets/override', requireHA, async (req, res) => {
-  const { device_id, name, duration_minutes } = req.body;
-
-  if (!device_id) {
-    return res.status(400).json({ error: 'device_id is required' });
-  }
-  if (!name || typeof name !== 'string' || !name.trim()) {
-    return res.status(400).json({ error: 'Tagset name is required' });
-  }
-  if (!duration_minutes || typeof duration_minutes !== 'number' || duration_minutes <= 0) {
-    return res.status(400).json({ error: 'Duration (in minutes) must be a positive number' });
-  }
-
+// Call a distinct scheduling service. Older shufflers apply override_tagset immediately
+// and ignore extra fields, so a requested future start must never reach that service.
+async function sendOverride(req, res, service, fields, message) {
   try {
-    const payload = {
-      device_id,
-      name: name.trim(),
-      duration_minutes
-    };
-
-    await haRequest('POST', '/services/frame_art_shuffler/override_tagset', payload, req.house);
-    res.json({ success: true, message: `Override '${name}' applied for ${duration_minutes} minutes` });
+    const payload = { device_id: req.body.device_id, ...fields };
+    const returnBooking = service === 'schedule_tagset_override';
+    let booking;
+    if (req.house) {
+      const result = await callService(req.house, 'frame_art_shuffler', service, payload, {
+        timeout: DISPLAY_TIMEOUT_MS, returnResponse: returnBooking
+      });
+      if (returnBooking) booking = result?.response;
+    } else {
+      const endpoint = `/services/frame_art_shuffler/${service}${returnBooking ? '?return_response' : ''}`;
+      const result = await haRequest('POST', endpoint, payload, null, { timeout: DISPLAY_TIMEOUT_MS });
+      if (returnBooking) booking = result?.service_response;
+    }
+    res.json({ success: true, message, booking });
   } catch (error) {
-    console.error('Error applying tagset override:', error.message);
-    res.status(500).json({ 
-      error: 'Failed to apply tagset override', 
-      details: error.response?.data?.message || error.message 
-    });
+    const status = error.code === 'service_validation_error' ? 409 : 502;
+    res.status(status).json({ error: error.response?.data?.message || error.message });
   }
+}
+
+router.post('/tagsets/override', requireHA, async (req, res) => {
+  const { device_id, name, duration_minutes, starts_at, ends_at, schedule_id } = req.body;
+  if (!device_id || typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Choose a display and a tagset.' });
+  }
+  const fields = { name: name.trim() };
+  if (ends_at !== undefined) {
+    if (!starts_at || typeof ends_at !== 'string' || !ends_at || duration_minutes !== undefined) {
+      return res.status(400).json({ error: 'Choose a start and an end, or a duration.' });
+    }
+    fields.ends_at = ends_at;
+  } else {
+    if (!Number.isFinite(duration_minutes) || duration_minutes <= 0) {
+      return res.status(400).json({ error: 'Choose a positive duration.' });
+    }
+    fields.duration_minutes = duration_minutes;
+  }
+  if (starts_at !== undefined || schedule_id !== undefined) {
+    if (typeof starts_at !== 'string' || !starts_at.trim()) {
+      return res.status(400).json({ error: 'Choose a start date and time.' });
+    }
+    fields.starts_at = starts_at;
+    if (schedule_id !== undefined) fields.schedule_id = schedule_id;
+    return sendOverride(req, res, 'schedule_tagset_override', fields);
+  }
+  return sendOverride(req, res, 'override_tagset', fields, `Override '${name}' applied for ${duration_minutes} minutes`);
+});
+
+router.post('/tagsets/cancel-scheduled-override', requireHA, async (req, res) => {
+  const { device_id, schedule_id } = req.body;
+  if (!device_id || typeof schedule_id !== 'string' || !schedule_id) {
+    return res.status(400).json({ error: 'Choose the scheduled override to cancel.' });
+  }
+  return sendOverride(req, res, 'cancel_scheduled_override', { schedule_id });
 });
 
 // POST /api/ha/tagsets/clear-override - Clear an active tagset override

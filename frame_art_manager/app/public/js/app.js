@@ -5079,13 +5079,20 @@ function uploadSingleFileWithProgress(file, onProgress, timeoutMs = 120000) {
   });
 }
 
-// Tag Management
+// The existing status poll also catches scheduled starts, ends and edits made on another screen.
+function overrideState(tvs) {
+  return JSON.stringify(tvs.map(tv => [tv.device_id, tv.override_tagset, tv.override_expiry_time,
+    tv.active_override_id, tv.scheduled_overrides, tv.override_time_zone]));
+}
+
 async function loadTVs() {
   try {
     // Every home's displays in one list (2026-10-04): each carries `house`, and its name says
     // which home it is in when there is more than one.
     const response = await fetch(`${API_BASE}/ha/tvs?house=all`);
     const data = await response.json();
+    const tagsVisible = document.querySelector('#advanced-tab.active #advanced-tags-content.active');
+    const previous = tagsVisible && overrideState(allTVs || []);
     if (data.success) {
       // Store TVs array
       if (Array.isArray(data.tvs)) {
@@ -5110,6 +5117,10 @@ async function loadTVs() {
       allTVs = [];
       allHouses = data.houses;
       renderTVStatusDots();
+    }
+    if (tagsVisible && previous !== overrideState(allTVs || [])) {
+      renderTVAssignments();
+      renderTagsetsTable();
     }
   } catch (error) {
     console.error('Error loading TVs:', error);
@@ -11565,7 +11576,7 @@ function renderTagsetsTable() {
     // Build override text first
     if (tvsOverride.length > 0) {
       const overrideParts = tvsOverride.map(tv => {
-        const timeStr = formatOverrideTimeCompact(tv.override_expiry_time);
+        const timeStr = formatOverrideTimeCompact(tv.override_expiry_time, tv.override_time_zone || undefined);
         return `<span class="override-indicator">Overrides ${escapeHtml(tv.name)} ${timeStr}</span>`;
       });
       usedByParts.push(overrideParts.join(', '));
@@ -11592,7 +11603,7 @@ function renderTagsetsTable() {
     let mobileOverrideText = '';
     if (hasOverride) {
       const overrideParts = tvsOverride.map(tv => {
-        const timeStr = formatOverrideTimeCompact(tv.override_expiry_time);
+        const timeStr = formatOverrideTimeCompact(tv.override_expiry_time, tv.override_time_zone || undefined);
         return `Overriding ${escapeHtml(tv.name)} ${timeStr}`;
       });
       mobileOverrideText = overrideParts.join('; ');
@@ -11820,22 +11831,36 @@ function updateTagsetDropdownForTV(deviceId, preserveTagset) {
 // The moment an override ends, as text: "3:00 PM" today, "tomorrow 3:00 PM", then
 // "Sat, Nov 21, 3:00 PM". An override can run up to a week, and a week out the weekday
 // alone names today, so past tomorrow the date goes with it.
-function formatOverrideExpiryStamp(expiry, now = new Date()) {
-  const timeStr = expiry.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  if (expiry.toDateString() === now.toDateString()) return timeStr;
+function overrideLocalInput(date, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).formatToParts(date);
+  const part = type => parts.find(p => p.type === type).value;
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+}
 
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  if (expiry.toDateString() === tomorrow.toDateString()) return `tomorrow ${timeStr}`;
+function nextOverrideDay(dateInHouse) {
+  const day = new Date(dateInHouse.slice(0, 10) + 'T00:00:00Z');
+  day.setUTCDate(day.getUTCDate() + 1);
+  return day.toISOString().slice(0, 10);
+}
 
+function formatOverrideExpiryStamp(expiry, now = new Date(), timeZone) {
+  const time = expiry.toLocaleTimeString([], { timeZone, hour: 'numeric', minute: '2-digit' });
+  const targetDay = overrideLocalInput(expiry, timeZone).slice(0, 10);
+  const today = overrideLocalInput(now, timeZone).slice(0, 10);
+  if (targetDay === today) return time;
+  if (targetDay === nextOverrideDay(today)) return `tomorrow ${time}`;
   return expiry.toLocaleString([], {
-    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    ...(targetDay.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {})
   });
 }
 
 // Format override time compact for tagsets table: "until 3:00 PM (45m)",
 // "until Sat, Nov 21, 3:00 PM (6d23h)"
-function formatOverrideTimeCompact(expiryTime) {
+function formatOverrideTimeCompact(expiryTime, timeZone) {
   if (!expiryTime) return '';
   
   const now = new Date();
@@ -11858,11 +11883,11 @@ function formatOverrideTimeCompact(expiryTime) {
     remaining = `${mins}m`;
   }
   
-  return `until ${formatOverrideExpiryStamp(expiry, now)} (${remaining})`;
+  return `until ${formatOverrideExpiryStamp(expiry, now, timeZone)} (${remaining})`;
 }
 
 // Format override time remaining with expiry
-function formatOverrideTimeDisplay(expiryTime) {
+function formatOverrideTimeDisplay(expiryTime, timeZone) {
   if (!expiryTime) return '-';
   
   const now = new Date();
@@ -11885,7 +11910,7 @@ function formatOverrideTimeDisplay(expiryTime) {
     remaining = `${mins}m`;
   }
   
-  return `${remaining} (until ${formatOverrideExpiryStamp(expiry, now)})`;
+  return `${remaining} (until ${formatOverrideExpiryStamp(expiry, now, timeZone)})`;
 }
 
 // Render the "TV Tagset Assignments" section as a table
@@ -11922,8 +11947,10 @@ function renderTVAssignments() {
     const hasOverride = !!tv.override_tagset;
     const selectedTagset = tv.selected_tagset || '-';
     const overrideTagset = hasOverride ? tv.override_tagset : '-';
-    const overrideTime = hasOverride ? formatOverrideTimeDisplay(tv.override_expiry_time) : '-';
+    const overrideTime = hasOverride ? formatOverrideTimeDisplay(tv.override_expiry_time, tv.override_time_zone || undefined) : '-';
     
+    const canSchedule = Array.isArray(tv.scheduled_overrides) && !!tv.override_time_zone;
+
     // Build tagset dropdown options
     const tagsetOptions = `
       <option value="">-- None --</option>
@@ -11946,15 +11973,14 @@ function renderTVAssignments() {
             <button class="tagset-undo-btn" title="Undo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h10a5 5 0 0 1 0 10H9"/><path d="M3 10l4-4M3 10l4 4"/></svg></button>
           </td>
           <td class="tv-col-actions" data-label=""${hasOverride ? ' style="background: #fffaf0 !important;"' : ''}>
-            ${hasOverride ? `
-              <button class="btn btn-small btn-warning clear-override-btn" data-device-id="${escapeHtml(tv.device_id)}">
-                Clear
-              </button>
-            ` : `
+            ${(!hasOverride || canSchedule) ? `
               <button class="btn btn-small set-override-btn" data-device-id="${escapeHtml(tv.device_id)}">
-                Override...
-              </button>
-            `}
+                ${hasOverride ? 'Schedule' : 'Override...'}
+              </button>` : ''}
+            ${hasOverride ? `
+              <button class="btn btn-small btn-warning clear-override-btn" data-device-id="${escapeHtml(tv.device_id)}" data-booking="${escapeHtml(tv.active_override_id || '')}">
+                Clear
+              </button>` : ''}
           </td>
           <td class="tv-col-override desktop-only" data-label="Override">
             <span class="${hasOverride ? 'override-text' : 'override-none'}">${escapeHtml(overrideTagset)}</span>
@@ -11968,6 +11994,17 @@ function renderTVAssignments() {
           <td colspan="3" style="background: #fffaf0 !important;"><span class="mobile-override-info">Overridden: ${escapeHtml(overrideTagset)} for ${overrideTime}</span></td>
         </tr>
         ` : ''}
+        ${(tv.scheduled_overrides || []).map(item => {
+          const zone = tv.override_time_zone;
+          const stamp = value => new Date(value).toLocaleString([], {
+            timeZone: zone, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+          });
+          return `<tr class="scheduled-override-row"><td colspan="5"><div class="scheduled-override">
+            <span>Scheduled <strong>${escapeHtml(item.name)}</strong><br>${escapeHtml(stamp(item.starts_at))} to ${escapeHtml(stamp(item.ends_at))}</span>
+            <div><button type="button" class="btn btn-small edit-booking" data-device-id="${escapeHtml(tv.device_id)}" data-booking="${escapeHtml(item.id)}">Edit</button>
+            <button type="button" class="btn btn-small cancel-booking" data-device-id="${escapeHtml(tv.device_id)}" data-booking="${escapeHtml(item.id)}">Cancel</button></div>
+          </div></td></tr>`;
+        }).join('')}
     `;
   }
   
@@ -12032,10 +12069,17 @@ function renderTVAssignments() {
       e.preventDefault();
       e.stopPropagation();
       const deviceId = btn.dataset.deviceId;
-      await clearOverride(deviceId);
+      await clearOverride(deviceId, btn.dataset.booking);
     });
   });
   
+  container.querySelectorAll('.edit-booking').forEach(btn => {
+    btn.addEventListener('click', () => openOverrideModal(btn.dataset.deviceId, btn.dataset.booking));
+  });
+  container.querySelectorAll('.cancel-booking').forEach(btn => {
+    btn.addEventListener('click', () => cancelScheduledOverride(btn));
+  });
+
   container.querySelectorAll('.set-override-btn').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -13346,6 +13390,11 @@ async function saveTagset(e) {
 // Passes tagsets and tvs for pre-validation (HA Supervisor strips error messages)
 async function deleteTagset(tagsetName) {
   try {
+    const booked = allTVs.find(tv => tv.scheduled_overrides?.some(item => item.name === tagsetName));
+    if (booked) {
+      alert(`"${tagsetName}" is scheduled on ${booked.name}. Edit or cancel that override first.`);
+      return;
+    }
     // In every home that has it, each checked against that home's own tagsets and displays.
     const homes = tagsetHomes().filter(h => h === null || (tagsetsByHouse[h] || {})[tagsetName]);
     let result = { success: true };
@@ -13422,66 +13471,91 @@ async function selectTagset(deviceId, tagsetName, skipRender = false) {
   }
 }
 
-// Format expiry time for display: when an override of this many minutes, started now, would end
-function formatExpiryTime(minutes) {
-  const now = new Date();
-  const expiry = new Date(now.getTime() + minutes * 60 * 1000);
-  return `(${formatOverrideExpiryStamp(expiry, now)})`;
+const overrideDurations = [
+  [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [240, '4 hours'], [480, '8 hours'],
+  [720, '12 hours'], [1440, '24 hours'], [2880, '2 days'], [4320, '3 days'], [7200, '5 days'], [10080, '1 week']
+];
+
+function overrideError(message = '') {
+  const error = document.getElementById('override-error');
+  error.textContent = message;
+  error.hidden = !message;
 }
 
-// Open the override modal
-function openOverrideModal(deviceId) {
-  const modal = document.getElementById('override-modal');
+function updateOverrideFields(resetDuration = false) {
   const form = document.getElementById('override-form');
-  const select = document.getElementById('override-tagset-select');
-  const durationSelect = document.getElementById('override-duration-select');
-  const customDurationInput = document.getElementById('override-custom-duration');
-  const deviceIdInput = document.getElementById('override-device-id');
-  const tvNameSpan = document.getElementById('override-tv-name');
-  
-  // Find the TV
-  const tv = allTVs.find(t => t.device_id === deviceId);
-  if (!tv) {
-    alert('TV not found');
-    return;
+  const zone = form.dataset.zone || undefined;
+  const later = document.getElementById('override-start-mode').value === 'later';
+  const duration = document.getElementById('override-duration-select');
+  if (resetDuration) {
+    const now = new Date();
+    const tagsets = document.getElementById('override-tagset-select');
+    const selected = tagsets.value;
+    const permanent = allTVs.find(tv => tv.device_id === document.getElementById('override-device-id').value)?.selected_tagset;
+    tagsets.replaceChildren(new Option('Choose a tagset', ''), ...Object.keys(allGlobalTagsets || {})
+      .filter(name => later || name !== permanent).map(name => new Option(name, name)));
+    tagsets.value = selected;
+    if (tagsets.selectedIndex < 0) tagsets.value = '';
+    duration.replaceChildren(...overrideDurations.map(([minutes, label]) => {
+      const end = new Date(now.getTime() + minutes * 60000);
+      return new Option(later ? label : `${label} (${formatOverrideExpiryStamp(end, now, zone)})`, String(minutes));
+    }));
+    duration.add(new Option('Custom minutes', 'custom'));
+    if (later) duration.add(new Option('End on a date', 'end'));
+    duration.value = '240';
   }
-  
-  // Store device ID
-  deviceIdInput.value = deviceId;
-  tvNameSpan.textContent = tv.name;
-  
-  // Populate tagset options from GLOBAL tagsets - exclude currently selected tagset
-  const tagsetNames = Object.keys(allGlobalTagsets || {})
-    .filter(name => name !== tv.selected_tagset);
-  
-  select.innerHTML = '<option value="">-- Select Tagset --</option>' + 
-    tagsetNames.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
-  
-  // Update duration options with expiry times
-  const durations = [
-    { value: '30', label: '30 minutes' },
-    { value: '60', label: '1 hour' },
-    { value: '120', label: '2 hours' },
-    { value: '240', label: '4 hours' },
-    { value: '480', label: '8 hours' },
-    { value: '720', label: '12 hours' },
-    { value: '1440', label: '24 hours' },
-    { value: '2880', label: '2 days' },
-    { value: '4320', label: '3 days' },
-    { value: '7200', label: '5 days' },
-    { value: '10080', label: '1 week' },
-    { value: 'custom', label: 'Custom...' }
-  ];
-  
-  durationSelect.innerHTML = durations.map(d => {
-    const expiryStr = d.value !== 'custom' ? ' ' + formatExpiryTime(parseInt(d.value)) : '';
-    return `<option value="${d.value}"${d.value === '240' ? ' selected' : ''}>${d.label}${expiryStr}</option>`;
-  }).join('');
-  
-  customDurationInput.classList.add('hidden');
-  customDurationInput.value = '';
-  
-  modal.classList.add('active');
+  const endOnDate = later && duration.value === 'end';
+  for (const [key, show] of [['start', later], ['end', endOnDate]]) {
+    document.getElementById(`override-${key}-field`).classList.toggle('hidden', !show);
+    const input = document.getElementById(`override-${key}`);
+    input.required = show;
+    input.disabled = !show;
+  }
+  const custom = document.getElementById('override-custom-duration');
+  custom.classList.toggle('hidden', duration.value !== 'custom');
+  custom.disabled = duration.value !== 'custom';
+  custom.required = !custom.disabled;
+  document.getElementById('apply-override-btn').textContent = form.dataset.booking
+    ? 'Save changes' : (later ? 'Schedule override' : 'Apply override');
+}
+
+function openOverrideModal(deviceId, bookingId = '') {
+  const tv = allTVs.find(t => t.device_id === deviceId);
+  if (!tv) return;
+  const canSchedule = Array.isArray(tv.scheduled_overrides) && !!tv.override_time_zone;
+  const booking = bookingId && tv.scheduled_overrides?.find(i => i.id === bookingId);
+  if (bookingId && !booking) return;
+  const form = document.getElementById('override-form');
+  form.reset();
+  form.dataset.booking = bookingId;
+  form.dataset.zone = tv.override_time_zone || '';
+  overrideError();
+  document.getElementById('override-device-id').value = deviceId;
+  document.getElementById('override-tv-name').textContent = tv.name;
+  const mode = document.getElementById('override-start-mode');
+  document.getElementById('override-start-options').classList.toggle('hidden', !canSchedule);
+  mode.value = (booking || (canSchedule && tv.override_tagset)) ? 'later' : 'now';
+  mode.disabled = !!booking || !!tv.override_tagset;
+  const select = document.getElementById('override-tagset-select');
+  select.value = '';
+  if (canSchedule) {
+    const zone = tv.override_time_zone;
+    const zoneLabel = new Intl.DateTimeFormat([], { timeZone: zone, timeZoneName: 'longGeneric' })
+      .formatToParts(new Date()).find(p => p.type === 'timeZoneName').value;
+    form.querySelectorAll('.override-zone').forEach(span => { span.textContent = `(${zoneLabel})`; });
+    const start = document.getElementById('override-start');
+    const end = document.getElementById('override-end');
+    start.value = booking ? overrideLocalInput(new Date(booking.starts_at), zone)
+      : nextOverrideDay(overrideLocalInput(new Date(), zone)) + 'T09:00';
+    end.value = booking ? overrideLocalInput(new Date(booking.ends_at), zone) : '';
+  }
+  updateOverrideFields(true);
+  if (booking) {
+    select.value = booking.name;
+    document.getElementById('override-duration-select').value = 'end';
+    updateOverrideFields();
+  }
+  document.getElementById('override-modal').classList.add('active');
 }
 
 // Close the override modal
@@ -13507,56 +13581,69 @@ async function applyOverride(e) {
     return;
   }
   
-  // Get duration in minutes
-  let durationMinutes;
-  if (durationSelect.value === 'custom') {
-    durationMinutes = parseInt(customDurationInput.value) || 0;
+  const form = document.getElementById('override-form');
+  const submit = document.getElementById('apply-override-btn');
+  if (submit.disabled) return;
+  const payload = { device_id: deviceId, name: tagsetName };
+  if (document.getElementById('override-start-mode').value === 'later') {
+    payload.starts_at = document.getElementById('override-start').value;
+    if (form.dataset.booking) payload.schedule_id = form.dataset.booking;
+  }
+  if (durationSelect.value === 'end') {
+    payload.ends_at = document.getElementById('override-end').value;
   } else {
-    durationMinutes = parseInt(durationSelect.value) || 0;
+    payload.duration_minutes = Number(durationSelect.value === 'custom' ? customDurationInput.value : durationSelect.value);
   }
-  
-  if (durationMinutes <= 0) {
-    alert('Please select a duration');
-    return;
-  }
-  
+  overrideError();
+  submit.disabled = true;
   try {
     const house = houseOfDevice(deviceId);
     await ensureTagsetInHouse(tagsetName, house);
     const response = await fetch(`${API_BASE}/ha/tagsets/override${houseQuery(house)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        device_id: deviceId,
-        name: tagsetName,
-        duration_minutes: durationMinutes
-      })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     });
-    
     const result = await response.json();
-    
-    if (result.success) {
-      closeOverrideModal();
-      // Refresh TV data and re-render
-      await loadTVs();
-      loadTagsTab();
-    } else {
-      alert(result.error || 'Failed to set override');
-    }
+    if (!result.success) throw new Error(result.error || 'The override could not be saved.');
+    closeOverrideModal();
+    await loadTVs();
+    loadTagsTab();
   } catch (error) {
-    console.error('Error setting override:', error);
-    alert('Error setting override: ' + error.message);
+    overrideError(error.message);
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function cancelScheduledOverride(button) {
+  const device = allTVs.find(tv => tv.device_id === button.dataset.deviceId);
+  const item = device?.scheduled_overrides?.find(i => i.id === button.dataset.booking);
+  if (!item || !confirm(`Cancel the scheduled "${item.name}" override on ${device.name}?`)) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(`${API_BASE}/ha/tagsets/cancel-scheduled-override${houseQuery(device.house)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: device.device_id, schedule_id: item.id })
+    });
+    const result = await response.json();
+    if (!result.success) throw new Error(result.error || 'The override could not be cancelled.');
+    await loadTVs();
+    loadTagsTab();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
   }
 }
 
 // Clear override
-async function clearOverride(deviceId) {
+async function clearOverride(deviceId, scheduleId) {
   try {
-    const response = await fetch(`${API_BASE}/ha/tagsets/clear-override${houseQuery(houseOfDevice(deviceId))}`, {
+    const action = scheduleId ? 'cancel-scheduled-override' : 'clear-override';
+    const response = await fetch(`${API_BASE}/ha/tagsets/${action}${houseQuery(houseOfDevice(deviceId))}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        device_id: deviceId
+        device_id: deviceId, schedule_id: scheduleId || undefined
       })
     });
     
@@ -13621,18 +13708,9 @@ function initTagsetModalListeners() {
     const overrideForm = document.getElementById('override-form');
     overrideForm?.addEventListener('submit', applyOverride);
     
-    // Duration select change handler for custom option
-    const durationSelect = document.getElementById('override-duration-select');
-    const customDurationInput = document.getElementById('override-custom-duration');
-    durationSelect?.addEventListener('change', () => {
-      if (durationSelect.value === 'custom') {
-        customDurationInput?.classList.remove('hidden');
-        customDurationInput?.focus();
-      } else {
-        customDurationInput?.classList.add('hidden');
-      }
-    });
-    
+    document.getElementById('override-start-mode')?.addEventListener('change', () => updateOverrideFields(true));
+    document.getElementById('override-duration-select')?.addEventListener('change', () => updateOverrideFields());
+
     // Close on background click
     overrideModal.addEventListener('click', (e) => {
       if (e.target === overrideModal) {
