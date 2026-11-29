@@ -81,6 +81,8 @@ def scan_text(text: str, where: str, markers: list[str], findings: list[str], *,
                 for m in rx.finditer(line):
                     v = m.group(0)
                     domain = v.lower().rsplit("@", 1)[-1]
+                    if rule == "email" and where.endswith(" message") and line == "Co-Authored-By: Codex <noreply@openai.com>":
+                        continue  # Board-required public co-author trailer. Commit identity checks still apply.
                     if rule == "email" and (v in ALLOWED_IDENTITIES or v in ALLOWED_EMAILS
                                             or domain == "example"
                                             or any(domain == d or domain.endswith("." + d) for d in ALLOWED_EMAIL_DOMAINS)):
