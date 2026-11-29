@@ -60,6 +60,8 @@ Durations are 30 minutes, 1, 2, 4 (default), 8, 12 and 24 hours, 2, 3 and 5 days
 (`overrideDurations` in app.js), or custom minutes. A future override can also end on a date.
 The active expiry, upcoming times and edit form all use the house clock, including when the
 browser is in another zone. A conflict keeps the form open and reports the existing booking.
+On a display with an active override, Clear comes first in the actions column. Schedule sits
+beside it when there is room and wraps below it on narrower screens.
 
 Each house's shuffler (0.7.0+) stores bookings per display, checks overlaps, runs them and restores
 them after restarts. A booking can begin the instant the preceding one ends. Its Current Artwork

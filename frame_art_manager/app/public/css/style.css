@@ -8013,12 +8013,13 @@ body.dropdown-open .image-card:hover {
 
 .tv-assignments-table th:nth-child(3),
 .tv-assignments-table td:nth-child(3) {
-  width: 12%;
+  width: 17%;
 }
 
 .tv-assignments-table th:nth-child(4),
 .tv-assignments-table td:nth-child(4) {
-  width: 20%;
+  width: 15%;
+  white-space: normal;
 }
 
 .tv-assignments-table th:nth-child(5),
@@ -8088,6 +8089,7 @@ body.dropdown-open .image-card:hover {
 .override-text {
   color: #c05621;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 /* Row highlight for active overrides */
@@ -8095,15 +8097,15 @@ body.dropdown-open .image-card:hover {
   background: #fffaf0;
 }
 
-.tv-col-actions {
-  white-space: nowrap;
+.tv-override-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
-/* Consistent button sizing in Actions column */
 .tv-col-actions .btn-small {
-  width: 85px;
-  text-align: center;
-  padding: 6px 12px;
+  max-width: 100%;
+  padding: 6px 10px;
   font-size: 13px;
 }
 
@@ -8262,12 +8264,11 @@ body.dropdown-open .image-card:hover {
     font-size: 11px;
   }
   
-  .tv-col-actions {
-    text-align: right;
+  .tv-override-actions {
+    justify-content: flex-end;
   }
   
   .tv-col-actions .btn-small {
-    padding: 6px 10px;
     font-size: 11px;
     min-width: 0;
     white-space: nowrap;

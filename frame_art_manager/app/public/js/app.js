@@ -11973,14 +11973,16 @@ function renderTVAssignments() {
             <button class="tagset-undo-btn" title="Undo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10h10a5 5 0 0 1 0 10H9"/><path d="M3 10l4-4M3 10l4 4"/></svg></button>
           </td>
           <td class="tv-col-actions" data-label=""${hasOverride ? ' style="background: #fffaf0 !important;"' : ''}>
-            ${(!hasOverride || canSchedule) ? `
-              <button class="btn btn-small set-override-btn" data-device-id="${escapeHtml(tv.device_id)}">
-                ${hasOverride ? 'Schedule' : 'Override...'}
-              </button>` : ''}
-            ${hasOverride ? `
-              <button class="btn btn-small btn-warning clear-override-btn" data-device-id="${escapeHtml(tv.device_id)}" data-booking="${escapeHtml(tv.active_override_id || '')}">
-                Clear
-              </button>` : ''}
+            <div class="tv-override-actions">
+              ${hasOverride ? `
+                <button class="btn btn-small btn-warning clear-override-btn" data-device-id="${escapeHtml(tv.device_id)}" data-booking="${escapeHtml(tv.active_override_id || '')}">
+                  Clear
+                </button>` : ''}
+              ${(!hasOverride || canSchedule) ? `
+                <button class="btn btn-small set-override-btn" data-device-id="${escapeHtml(tv.device_id)}">
+                  ${hasOverride ? 'Schedule' : 'Override...'}
+                </button>` : ''}
+            </div>
           </td>
           <td class="tv-col-override desktop-only" data-label="Override">
             <span class="${hasOverride ? 'override-text' : 'override-none'}">${escapeHtml(overrideTagset)}</span>
